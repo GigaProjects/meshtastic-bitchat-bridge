@@ -599,8 +599,12 @@ class BitchatBLEHandler:
             current_clients = list(self.connected_clients.values())
             for client in current_clients:
                 if client.is_connected:
-                    await client.write_gatt_char(BITCHAT_RX_CHAR_UUID, packet, response=True)
-                    logger.debug(f"Broadcast sent to {client.address}")
+                    try:
+                        await client.write_gatt_char(BITCHAT_RX_CHAR_UUID, packet, response=True)
+                        logger.debug(f"Broadcast sent to {client.address}")
+                    except Exception as e:
+                        # Keep going so one bad link doesn't block the other phones
+                        logger.error(f"Broadcast to {client.address} failed: {e}")
         except Exception as e:
             logger.error(f"Broadcast failed: {e}")
 
