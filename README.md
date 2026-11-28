@@ -17,7 +17,7 @@ The script runs on a Linux device (like a Raspberry Pi or laptop) that has both 
 
 *   A Linux computer with a Bluetooth adapter.
 *   A Meshtastic device connected via USB (e.g., /dev/ttyUSB0 or /dev/ttyACM0).
-*   Python 3.7 or higher.
+*   Python 3.9 or higher.
 
 ## Installation
 
