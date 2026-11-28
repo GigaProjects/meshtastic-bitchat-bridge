@@ -6,6 +6,7 @@ import struct
 import random
 import signal
 import hashlib
+import zlib
 from typing import Optional, List, Dict
 from collections import deque
 
@@ -451,6 +452,33 @@ class BitchatBLEHandler:
         # Clean up if connection failed or loop ended
         self.connecting_devices.discard(device.address)
     
+    def _decompress_payload(self, raw_payload) -> Optional[bytes]:
+        """Decompress a compressed payload: 2-byte original size (big-endian) + data.
+
+        Current Bitchat apps use raw deflate (zlib-wrapped is also accepted, like the
+        app does). LZ4 is kept as a fallback for older clients.
+        """
+        if len(raw_payload) < 3:
+            return None
+        original_size = struct.unpack('>H', raw_payload[:2])[0]
+        compressed_data = bytes(raw_payload[2:])
+
+        if original_size > 0:
+            for wbits in (-15, 15):  # raw deflate, then zlib-wrapped
+                try:
+                    decompressor = zlib.decompressobj(wbits)
+                    data = decompressor.decompress(compressed_data, original_size)
+                    if decompressor.eof and len(data) == original_size:
+                        return data
+                except zlib.error:
+                    pass
+
+        try:
+            return lz4.block.decompress(compressed_data, uncompressed_size=65536)
+        except Exception as e:
+            logger.debug(f"LZ4 decompression failed: {e}")
+            return None
+
     def _on_client_disconnect(self, client: BleakClient):
         """Callback when a BLE client disconnects"""
         address = client.address
@@ -501,14 +529,11 @@ class BitchatBLEHandler:
                 # Decompression
                 final_text = ""
                 if is_compressed:
-                    try:
-                        # Skip original size (2 bytes) for lz4 block decompression
-                        compressed_data = bytes(raw_payload[2:]) 
-                        uncompressed_data = lz4.block.decompress(compressed_data, uncompressed_size=65536)
-                        final_text = uncompressed_data.decode('utf-8', errors='ignore')
-                    except Exception as e:
-                        logger.error(f"Decompression failed: {e}")
-                        return 
+                    uncompressed_data = self._decompress_payload(raw_payload)
+                    if uncompressed_data is None:
+                        logger.error("Decompression failed: unsupported or corrupt compressed payload")
+                        return
+                    final_text = uncompressed_data.decode('utf-8', errors='ignore')
                 else:
                     final_text = raw_payload.decode('utf-8', errors='ignore')
 
