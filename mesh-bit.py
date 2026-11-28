@@ -507,6 +507,10 @@ class BitchatBLEHandler:
                 sender_id = data[offset : offset+8]
                 offset += 8
                 short_id = sender_id.hex()[-4:]
+
+                # Ignore our own packets relayed back by a phone (prevents loops)
+                if sender_id == self.my_id:
+                    return
                 
                 # De-duplication Check
                 packet_id = (sender_id, timestamp_raw)
