@@ -638,6 +638,7 @@ async def main():
         stop_event.set()
 
     loop.add_signal_handler(signal.SIGINT, handle_sigint)
+    loop.add_signal_handler(signal.SIGTERM, handle_sigint)  # e.g. systemctl stop
     
     ble_handler = BitchatBLEHandler(loop)
     meshtastic_handler = MeshtasticHandler(args.port, loop)
