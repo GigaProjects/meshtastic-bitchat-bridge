@@ -36,6 +36,11 @@ BITCHAT_TX_CHAR_UUID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
 
 BRIDGE_TAG = "Bridge"
 
+# Meshtastic rejects text payloads larger than this (mesh_pb2.Constants.DATA_PAYLOAD_LEN)
+LORA_MAX_TEXT_BYTES = 233
+LORA_PART_BYTES = 200  # size of each part when a long message must be split
+LORA_MAX_PARTS = 5     # cap to avoid flooding the mesh with one huge message
+
 # Protocol Constants (Matches BinaryProtocol.kt)
 PACKET_VERSION = 0x01
 PACKET_TYPE_ANNOUNCE = 0x01
@@ -67,6 +72,44 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)]
 )
 logger = logging.getLogger(BRIDGE_TAG)
+
+
+def split_for_lora(prefix: str, text: str) -> List[str]:
+    """Return LoRa-sized messages, each starting with `prefix`.
+
+    Messages that fit are returned unchanged as a single item. Longer ones are
+    split after a space where possible, otherwise on a UTF-8 character boundary
+    (never inside a character). Every part keeps the prefix so receivers (and
+    other bridges' loop filters) recognise it.
+    """
+    full = prefix + text
+    if len(full.encode('utf-8')) <= LORA_MAX_TEXT_BYTES:
+        return [full]
+
+    budget = max(LORA_PART_BYTES - len(prefix.encode('utf-8')), 50)
+    parts = []
+    rest = text
+    while rest:
+        # Longest run of whole characters that fits in the budget
+        cut, used = 0, 0
+        for ch in rest:
+            ch_len = len(ch.encode('utf-8'))
+            if used + ch_len > budget:
+                break
+            used += ch_len
+            cut += 1
+        if cut < len(rest):
+            space = rest.rfind(' ', 0, cut)
+            if space >= cut // 2:  # only if it doesn't make the part too short
+                cut = space + 1
+        parts.append(rest[:cut])
+        rest = rest[cut:]
+
+    if len(parts) > LORA_MAX_PARTS:
+        logger.warning(f"Message too long for LoRa, sending first {LORA_MAX_PARTS} of {len(parts)} parts")
+        parts = parts[:LORA_MAX_PARTS]
+
+    return [prefix + part for part in parts]
 
 class MeshtasticHandler:
     def __init__(self, port: str, loop: asyncio.AbstractEventLoop):
@@ -186,6 +229,10 @@ class MeshtasticHandler:
     def send_text(self, text: str):
         if self.interface is None:
             logger.debug(f"Cannot relay to LoRa — interface is disconnected: {text}")
+            return
+        if len(text.encode('utf-8')) > LORA_MAX_TEXT_BYTES:
+            # Meshtastic would reject it; this is not a connection problem, so don't reconnect
+            logger.error(f"Message too large for LoRa ({len(text.encode('utf-8'))} bytes), not sent")
             return
         try:
             logger.info(f"(Bridge -> LoRa) {text}")
@@ -548,7 +595,8 @@ class BitchatBLEHandler:
                     logger.info(f"(BLE -> Bridge) {display_name}: {final_text}")
                     
                     if self.meshtastic_handler:
-                        self.meshtastic_handler.send_text(f"[Bit:{display_name}] {final_text}")
+                        for part in split_for_lora(f"[Bit:{display_name}] ", final_text):
+                            self.meshtastic_handler.send_text(part)
                 
                 elif packet_type == PACKET_TYPE_ANNOUNCE:
                     try:
